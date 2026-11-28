@@ -13,7 +13,6 @@ library(tidyverse)
 
 - Xilin Cai
 - Martin LIU
-- Iris DUAN
 - Yaroslav Schevchuk
 
 ## Communication Plan
@@ -27,6 +26,10 @@ We use GitHub as our platform for work, where we share documents and collaborate
 
 Is Madison's long-run mean January temperature different in 1995-2024 compared with 1965-1994?
 
+Here, "January temperature" means the **daily mean temperature**, defined as the average of each day's high and low, (TMAX + TMIN) / 2. For each year we average this daily mean over all January days to get one yearly January mean temperature.
+
+We expect recent Januaries (1995-2024) to be warmer than earlier ones (1965-1994), but we use a two-sided test so that a difference in either direction can be detected.
+
 ## Data Source
 
 We used US Government Data Catalog to find data sources. It's the GHCN-Daily published by NOAA National Centers for Environmental Information:
@@ -34,13 +37,13 @@ We used US Government Data Catalog to find data sources. It's the GHCN-Daily pub
 
 According to the GHCNd Station Inventory, the file number for MADISON DANE CO RGNL AP is USW00014837. We downloaded USW00014837.csv from the NCEI Direct Download page and used it as our dataset.
 
-Like to the download page: <https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/>
+Link to the download page: <https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/>
 
-Confirm that we can read the data into Rstudio:
+Confirm that we can read the data into RStudio:
 
 
 ```{r}
-# Reading the full dataset using the url made knitting slow; so only to confrim that we can access, we just read the first 5 rows and print only 4 columns
+# Reading the full dataset using the url made knitting slow; so only to confirm that we can access, we just read the first 5 rows and print only 4 columns
 
 weather = read.csv(url("https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/USW00014837.csv"), nrows = 5)
 
@@ -55,7 +58,9 @@ Weather observers at Madison Dane County Regional Airport (USW00014837) recorded
 
 - What are the key variables in the data set and how are they related to your key questions? (You do not have to describe unused variables.)
 
-We use DATE to select January observations and split them into two periods: 1965–1994 and 1995–2024. We average the daily highs (TMAX) and lows (TMIN), then calculate one January average per year to compare the two periods.
+We use DATE to select January observations and split them into two periods: 1965–1994 and 1995–2024. TMAX and TMIN are the daily high and low temperatures. In this GHCN-Daily file they are recorded in **tenths of degrees Celsius** (for example, -52 means -5.2 °C), so we will divide both by 10 to convert them to °C. For each day we compute the daily mean (TMAX + TMIN) / 2, then average these daily means over January to get one January mean per year (60 values in total, 30 per period).
+
+Missing data: some January days may be missing TMAX or TMIN. For each year we will count how many January days have both values. We will compute the yearly mean from the available days, and drop a year if fewer than 25 of its 31 January days are available; we will report how many days and years (if any) were dropped.
 
 - What does a single row of the data set represent?
 
@@ -63,21 +68,196 @@ A single row represents one day of weather observations at the Madison Dane Coun
 
 - If the data is a sample from some larger population, what is that population?
 
-If we consider our dataset a sample, the larger population would be all daily weather observations in Madison, WI, including days outside the time period covered by our dataset.
+The data we analyze are the 60 yearly January mean temperatures from this single station (30 years in each period). We treat the 30 values in each period as a sample from a population of possible January mean temperatures at this station under that period's climate. Since all values come from one station, our conclusions apply to the airport station, not to every location in Madison.
 
+```{r}
 
+weather_full = read_csv("../data/USW00014837.csv",
+                        col_select = c(DATE, TMAX, TMIN))
+
+jan = weather_full %>%
+  mutate(year = year(DATE),
+         month = month(DATE),
+         tmax = TMAX / 10,              # tenths of °C -> °C
+         tmin = TMIN / 10,
+         tavg = (tmax + tmin) / 2) %>%  # daily mean temperature
+  filter(month == 1, year >= 1965, year <= 2024)
+
+jan_year = jan %>%
+  group_by(year) %>%
+  summarize(n_days = sum(!is.na(tavg)),            # January days with both TMAX and TMIN
+            jan_mean = mean(tavg, na.rm = TRUE)) %>%
+  mutate(period = if_else(year <= 1994, "1965-1994", "1995-2024"))
+
+# years that will be dropped (fewer than 25 valid days)
+jan_year %>% filter(n_days < 25)
+
+jan_year = jan_year %>% filter(n_days >= 25)
+
+# number of years, mean and SD for each period
+jan_year %>%
+  group_by(period) %>%
+  summarize(n = n(), mean = mean(jan_mean), sd = sd(jan_mean))
+```
 ## Planned Graph
 
-We will create side-by-side boxplots of the yearly mean January temperature, with one box for each period. This graph can provide a visual comparison of the yearly mean January temperature between the early and recent periods.
+We will create side-by-side boxplots of the yearly January mean temperature, where each yearly value is the January average of the daily mean (TMAX + TMIN) / 2, in °C. There will be one box for each period (1965–1994 and 1995–2024), with 30 yearly values in each box. This graph provides a visual comparison of the yearly January mean temperature between the early and recent periods.
 
+```{r}
+ggplot(jan_year, aes(x = period, y = jan_mean)) +
+  geom_boxplot() +
+  labs(x = "Period", y = "Yearly January mean temperature (°C)")
+```
 
 ## Inference Method
 
 The type of inference method we're going to use is inference on the difference of two population means.
 
-Description: Comparing Madison's mean January temperature in 1995-2024 with 1965-1994. We will test 
+Description: Comparing Madison's mean January temperature in 1995-2024 with 1965-1994. Let
+
+- $\mu_1$ = the long-run mean of the yearly January mean temperature (average of TMAX and TMIN, °C) at the station for the period 1965–1994,
+- $\mu_2$ = the same quantity for the period 1995–2024.
+
+We will test
 $$
 H_0: \mu_2 - \mu_1 = 0 \quad \text{versus} \quad H_a: \mu_2 - \mu_1 \neq 0
 $$
-using a permutation test (pool the 60 yearly January means, randomly reassign them to the two periods many times, and compute the p-value).
+using a two-sample Welch T test at the 5% significance level. With sample means $\bar{x}_1, \bar{x}_2$, sample SDs $s_1, s_2$, and sample sizes $n_1, n_2$, the test statistic is
+$$
+T = \frac{(\bar{x}_2 - \bar{x}_1) - 0}{SE}, \quad SE = \sqrt{\frac{s_1^2}{n_1} + \frac{s_2^2}{n_2}},
+$$
+which follows a T distribution with the Welch degrees of freedom $w$ under $H_0$. The two-sided p-value is the area under this T distribution beyond $|T|$ on both sides. We use the Welch test because it does not assume the two periods have the same population SD.
 
+To report how large the change is, not only whether there is one, we will also construct a 95% Welch confidence interval for $\mu_2 - \mu_1$:
+$$
+(\bar{x}_2 - \bar{x}_1) \pm t_{0.975,\, w} \cdot SE,
+$$
+where the point estimate is $\bar{x}_2 - \bar{x}_1$, the critical value is the 97.5th percentile of the T distribution with $w$ degrees of freedom, and $SE$ is the standard error above. We will confirm both results with `t.test()`.
+
+Assumptions: the T test assumes the yearly values are independent and each group is approximately normal. We will check the shape of each group with the boxplots and a histogram for each period; with 30 years in each group, the Central Limit Theorem makes the T test reasonable even if the groups are slightly skewed.
+
+As a comparison, we will also run a "big box" simulation: under $H_0$ we pool all 60 yearly means, draw a new sample of 30 with replacement for each period, compute the difference in means, repeat 10000 times, and compare the observed $\bar{x}_2 - \bar{x}_1$ to this null distribution. We expect its p-value to be similar to the T test.
+
+Histograms of each group (normality check):
+
+```{r}
+jan_year %>%
+  filter(period == "1965-1994") %>%
+  ggplot(aes(x = jan_mean)) +
+  geom_histogram(bins = 10) +
+  labs(title = "1965-1994 yearly January means")
+
+jan_year %>%
+  filter(period == "1995-2024") %>%
+  ggplot(aes(x = jan_mean)) +
+  geom_histogram(bins = 10) +
+  labs(title = "1995-2024 yearly January means")
+```
+
+Data summaries:
+
+```{r}
+jan_summary <- jan_year %>%
+  group_by(period) %>%
+  summarize(xbar = mean(jan_mean),
+            sd = sd(jan_mean),
+            n = n())
+
+jan_summary
+
+# row 1 = 1965-1994 (group 1), row 2 = 1995-2024 (group 2)
+xbar1 <- jan_summary$xbar[1]
+xbar2 <- jan_summary$xbar[2]
+
+s1 <- jan_summary$sd[1]
+s2 <- jan_summary$sd[2]
+
+n1 <- jan_summary$n[1]
+n2 <- jan_summary$n[2]
+
+xbar2 - xbar1
+```
+
+Observed test statistic:
+
+```{r}
+se <- sqrt(s1^2/n1 + s2^2/n2)
+
+test_stat <- (xbar2 - xbar1 - 0) / se
+test_stat
+```
+
+Degrees of freedom calculation:
+
+```{r}
+w_numer <- (s1^2/n1 + s2^2/n2)^2
+w_denom <- (s1^4/(n1^2*(n1-1)) + s2^4/(n2^2*(n2-1)))
+
+w <- w_numer / w_denom
+w
+```
+
+Two-sided p-value calculation:
+
+```{r}
+# area beyond |T| on both sides
+2*pt(abs(test_stat), df = w, lower.tail = F)
+```
+
+95% Welch confidence interval:
+
+```{r}
+cv <- qt(0.975, df = w)
+
+c(xbar2 - xbar1 - cv*se, xbar2 - xbar1 + cv*se)
+```
+
+`t.test()` confirms our results:
+
+```{r}
+early_data  <- jan_year %>% filter(period == "1965-1994")
+recent_data <- jan_year %>% filter(period == "1995-2024")
+
+# recent first, so the estimate and CI are for mu2 - mu1
+t.test(recent_data$jan_mean, early_data$jan_mean,
+       conf.level = 0.95)
+```
+
+### Comparison to simulation
+
+```{r}
+new_data <- function(data, n) {
+  sample_n(data, size = n, replace = TRUE)
+}
+```
+
+```{r}
+# under H0 both periods come from the same big box of all 60 yearly means
+mean_diffs <- tibble(
+  run = 1:10000,
+  recent = replicate(10000,
+                     mean(new_data(jan_year, n2)$jan_mean) ),
+  early = replicate(10000,
+                    mean(new_data(jan_year, n1)$jan_mean) ),
+  diff = recent - early
+)
+```
+
+```{r}
+ggplot(mean_diffs, aes(x = diff)) +
+  geom_histogram() +
+  geom_vline(xintercept = xbar2 - xbar1)
+```
+
+```{r}
+# two-sided p-value: as or more extreme than the observed difference on BOTH sides
+obs_diff <- xbar2 - xbar1
+
+mean(mean_diffs$diff >= abs(obs_diff)) + mean(mean_diffs$diff <= -abs(obs_diff))
+```
+
+Limitations:
+
+- The T test, the confidence interval, and the simulation all treat the 60 yearly values as independent. Yearly January temperatures may follow a long-term trend or be correlated from one year to the next, so the years are not fully independent, and the p-value and interval may be somewhat too optimistic.
+- The station switched to automated sensors in April 1996, right near the boundary of our two periods, so part of any difference could be due to the change in instruments rather than climate.
+- The data come from one station, so the results may not generalize to other parts of Madison.
