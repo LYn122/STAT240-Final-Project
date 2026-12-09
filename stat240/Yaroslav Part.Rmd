@@ -1,0 +1,70 @@
+---
+title: "Yaroslav part"
+author: "Yaroslav Shevchuk"
+date: "2026-12-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+library(tidyverse)
+```
+
+```{r}
+# Reading the full dataset using the url made knitting slow; so only to confirm that we can access, we just read the first 5 rows and print only 4 columns
+
+weather = read.csv(url("https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/USW00014837.csv"), nrows = 5)
+
+weather[, c("STATION", "DATE", "TMAX", "TMIN")]
+```
+
+```{r}
+
+weather_full = read_csv("../data/USW00014837.csv",
+                        col_select = c(DATE, TMAX, TMIN))
+
+jan = weather_full %>%
+  mutate(year = year(DATE),
+         month = month(DATE),
+         tmax = TMAX / 10,              # tenths of °C -> °C
+         tmin = TMIN / 10,
+         tavg = (tmax + tmin) / 2) %>%  # daily mean temperature
+  filter(month == 1, year >= 1965, year <= 2024)
+
+jan_year = jan %>%
+  group_by(year) %>%
+  summarize(n_days = sum(!is.na(tavg)),            # January days with both TMAX and TMIN
+            jan_mean = mean(tavg, na.rm = TRUE)) %>%
+  mutate(period = if_else(year <= 1994, "1965-1994", "1995-2024"))
+
+# years that will be dropped (fewer than 25 valid days)
+jan_year %>% filter(n_days < 25)
+
+jan_year = jan_year %>% filter(n_days >= 25)
+
+# number of years, mean and SD for each period
+jan_year %>%
+  group_by(period) %>%
+  summarize(n = n(), mean = mean(jan_mean), sd = sd(jan_mean))
+```
+
+## Background
+
+
+January temperatures can vary from year to year. To see whether Januaries at Madison’s Dane County Regional Airport have become warmer, we compared two 30-year periods, 1965–1994 and 1995–2024. For each day, we averaged the high and low temperatures. We then averaged those daily values for each January so that every year counted equally in the comparison.
+
+We included a day only when both its high and low were available. All 60 Januaries had at least 25 usable days, so every year appears in the graph. One factor to consider is that the station switched to automated sensors in April 1996, near the start of the later period. This change may have affected the temperature readings.
+
+```{r}
+ggplot(jan_year, aes(x = period, y = jan_mean)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(
+    title = "Figure 1. January temperatures at Madison’s airport",
+    x = "Period",
+    y = "Average January temperature (°C)"
+  ) +
+  theme_minimal()
+```
+
+In Figure 1, the line inside each box marks the middle January temperature for that period. The boxes overlap, but the middle value is higher in the later period. The 30-year averages show the same pattern. January averaged −8.67°C in 1965–1994 and −6.62°C in 1995–2024, making the later period **2.05°C warmer on average**.
+
